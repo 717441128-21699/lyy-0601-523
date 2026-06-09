@@ -182,7 +182,9 @@ export class SubscriptionService {
     });
   }
 
-  async getDutyOfficers(): Promise<Array<{ id: string; phone?: string; name: string }>> {
+  async getDutyOfficers(): Promise<
+    Array<{ id: string; phone?: string; name: string; isEmergencyContact: boolean }>
+  > {
     const now = new Date();
     const hour = now.getHours();
 
@@ -226,6 +228,7 @@ export class SubscriptionService {
         id: roster.user.id,
         phone: roster.user.phone || undefined,
         name: roster.user.realName,
+        isEmergencyContact: false,
       }));
     }
 
@@ -241,6 +244,7 @@ export class SubscriptionService {
       id: contact.id,
       phone: contact.phone,
       name: contact.name,
+      isEmergencyContact: true,
     }));
   }
 }

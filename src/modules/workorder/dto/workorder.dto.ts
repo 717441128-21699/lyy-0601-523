@@ -181,3 +181,80 @@ export class WorkorderIdParamDto {
   @IsUUID()
   id: string;
 }
+
+export class EscalationLogDto {
+  @ApiProperty({ description: '日志ID' })
+  id: string;
+
+  @ApiProperty({ description: '升级原因' })
+  reason: string;
+
+  @ApiProperty({ description: '操作人', nullable: true })
+  operator: any;
+
+  @ApiProperty({ description: '变更前状态', enum: WorkorderStatus, nullable: true })
+  beforeStatus?: WorkorderStatus;
+
+  @ApiProperty({ description: '变更后状态', enum: WorkorderStatus, nullable: true })
+  afterStatus?: WorkorderStatus;
+
+  @ApiProperty({ description: '创建时间' })
+  createdAt: Date;
+}
+
+export class NotificationSummaryDto {
+  @ApiProperty({ description: '通知ID' })
+  id: string;
+
+  @ApiProperty({ description: '通知渠道', enum: ['APP', 'SMS', 'EMAIL', 'WECHAT'] })
+  channel: string;
+
+  @ApiProperty({ description: '目标用户', nullable: true })
+  targetUser: any;
+
+  @ApiProperty({ description: '标题' })
+  title: string;
+
+  @ApiProperty({ description: '内容' })
+  content: string;
+
+  @ApiProperty({ description: '状态', enum: ['PENDING', 'SENT', 'FAILED', 'READ'] })
+  status: string;
+
+  @ApiProperty({ description: '发送时间', nullable: true })
+  sentAt?: Date;
+
+  @ApiProperty({ description: '已读时间', nullable: true })
+  readAt?: Date;
+
+  @ApiProperty({ description: '重试次数' })
+  retryCount: number;
+
+  @ApiProperty({ description: '错误信息', nullable: true })
+  errorMessage?: string;
+
+  @ApiProperty({ description: '创建时间' })
+  createdAt: Date;
+}
+
+export class EscalationChainDto {
+  @ApiProperty({ description: '是否已升级' })
+  hasEscalated: boolean;
+
+  @ApiProperty({ description: '升级级别' })
+  escalateLevel: number;
+
+  @ApiProperty({ description: '升级时间', nullable: true })
+  escalatedAt?: Date;
+
+  @ApiProperty({ description: '升级日志列表', type: [EscalationLogDto] })
+  logs: EscalationLogDto[];
+
+  @ApiProperty({ description: '通知记录列表', type: [NotificationSummaryDto] })
+  notifications: NotificationSummaryDto[];
+}
+
+export class WorkorderDetailDto {
+  @ApiProperty({ description: '升级链路信息', type: EscalationChainDto })
+  escalationChain: EscalationChainDto;
+}

@@ -172,6 +172,7 @@ export class MonitoringService {
         deviceName: true,
         deviceType: true,
         status: true,
+        lastReportAt: true,
       },
     });
 
@@ -198,7 +199,7 @@ export class MonitoringService {
     const reports = reportsResult as any[];
 
     const reportsByDevice = new Map<string, Map<string, any>>();
-    let maxReportTime: Date | null = null;
+    const latestReportTimeByDevice = new Map<string, Date>();
 
     for (const report of reports) {
       if (!reportsByDevice.has(report.deviceId)) {
@@ -206,25 +207,28 @@ export class MonitoringService {
       }
       reportsByDevice.get(report.deviceId)!.set(report.metricName, report);
 
-      if (!maxReportTime || report.reportTime > maxReportTime) {
-        maxReportTime = report.reportTime;
+      const currentLatest = latestReportTimeByDevice.get(report.deviceId);
+      if (!currentLatest || report.reportTime > currentLatest) {
+        latestReportTimeByDevice.set(report.deviceId, report.reportTime);
       }
     }
 
     return devices.map((device) => {
       const deviceReports = reportsByDevice.get(device.id) || new Map();
+      const hasData = deviceReports.size > 0;
       const metrics: Record<string, { value: number; unit: string; isAbnormal: boolean }> = {};
 
-      let reportTime = maxReportTime || new Date();
+      let reportTime: Date | string = '暂未上报';
 
-      for (const [metricName, report] of deviceReports.entries()) {
-        metrics[metricName] = {
-          value: report.metricValue,
-          unit: report.unit,
-          isAbnormal: report.isAbnormal,
-        };
-        if (report.reportTime > reportTime) {
-          reportTime = report.reportTime;
+      if (hasData) {
+        reportTime = latestReportTimeByDevice.get(device.id) || device.lastReportAt || '暂未上报';
+
+        for (const [metricName, report] of deviceReports.entries()) {
+          metrics[metricName] = {
+            value: report.metricValue,
+            unit: report.unit,
+            isAbnormal: report.isAbnormal,
+          };
         }
       }
 
@@ -236,6 +240,7 @@ export class MonitoringService {
         status: device.status,
         reportTime,
         metrics,
+        hasData,
       };
     });
   }

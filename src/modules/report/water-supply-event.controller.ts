@@ -14,7 +14,7 @@ import { Roles } from '@common/decorators/roles.decorator';
 import { UserRole, WaterSupplyStatus } from '@prisma/client';
 import { CurrentUser, CurrentUserPayload } from '@common/decorators/current-user.decorator';
 import { PaginatedResult } from '@common/dto/pagination.dto';
-import { WaterSupplyEventWithArea } from './types/report.types';
+import { WaterSupplyEventWithArea, PointCheckResponse } from './types/report.types';
 
 @ApiTags('统计报表')
 @ApiBearerAuth()
@@ -78,11 +78,15 @@ export class WaterSupplyEventController {
 
   @Get(':id/point-check')
   @Roles(UserRole.ADMIN, UserRole.DISPATCHER, UserRole.VIEWER)
-  @ApiOperation({ summary: '检查坐标点是否在事件影响范围内' })
+  @ApiOperation({
+    summary: '检查坐标点是否在事件影响范围内',
+    description:
+      '返回结果 code: NOT_FOUND(事件不存在), NO_AFFECTED_AREA(未设置影响范围), INSIDE(在范围内), OUTSIDE(在范围外)',
+  })
   async checkPointInArea(
     @Param() param: EventIdParamDto,
     @Query() pointQuery: PointQueryDto,
-  ): Promise<{ isInside: boolean; distance?: number }> {
+  ): Promise<PointCheckResponse> {
     return this.eventService.isPointInAffectedArea(param.id, pointQuery);
   }
 

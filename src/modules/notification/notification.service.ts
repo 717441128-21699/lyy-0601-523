@@ -19,6 +19,7 @@ import {
   AlarmNotificationData,
   WorkorderNotificationData,
   MatchSubscriptionParams,
+  EmergencySmsParams,
 } from './types/notification.types';
 import { createPaginatedResult, PaginatedResult } from '@common/dto/pagination.dto';
 import { NotFoundException, BusinessException } from '@common/exceptions/business.exception';
@@ -91,14 +92,14 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async sendNotificationByChannel(message: NotificationQueueMessage) {
-    const { notificationId, userId, channel, title, content, retryCount } = message;
+    const { notificationId, userId, channel, title, content, retryCount, phoneNumber } = message;
 
     try {
       let success = false;
 
       switch (channel) {
         case NotificationChannel.SMS:
-          success = await this.sendSmsNotification(userId, title, content);
+          success = await this.sendSmsNotification(userId, title, content, phoneNumber);
           break;
         case NotificationChannel.APP:
           success = await this.sendAppNotification(userId, title, content);
@@ -165,27 +166,30 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     userId: string | undefined,
     title: string,
     content: string,
+    phoneNumber?: string,
   ): Promise<boolean> {
-    if (!userId) {
-      this.logger.warn('短信通知缺少用户ID');
-      return false;
+    let phone: string | undefined = phoneNumber;
+    let name: string | undefined;
+
+    if (!phone && userId) {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { phone: true, realName: true },
+      });
+      phone = user?.phone;
+      name = user?.realName;
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { phone: true, realName: true },
-    });
-
-    if (!user || !user.phone) {
-      this.logger.warn(`用户 ${userId} 没有手机号，无法发送短信`);
+    if (!phone) {
+      this.logger.warn(`短信通知缺少手机号，无法发送`);
       return false;
     }
 
     return this.smsService.sendSms({
-      phoneNumbers: [user.phone],
+      phoneNumbers: [phone],
       templateId: 'DEFAULT_NOTIFICATION',
       templateParams: {
-        name: user.realName,
+        name: name || '应急联系人',
         title,
         content,
       },
@@ -626,9 +630,43 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     }
 
     const dutyOfficers = await this.subscriptionService.getDutyOfficers();
-    const userIds = dutyOfficers.map((o) => o.id);
+    this.logger.log(`查询到值班人员: ${JSON.stringify(dutyOfficers)}`);
 
-    if (userIds.length === 0) {
+    const systemUsers = dutyOfficers.filter((o) => !o.isEmergencyContact);
+    const emergencyContacts = dutyOfficers.filter((o) => o.isEmergencyContact);
+
+    const title = `【告警升级】${alarm.alarmTitle}`;
+    const content = `告警编号: ${alarm.alarmNo}\n告警级别: ${alarm.alarmLevel}\n告警内容: ${alarm.alarmContent}\n告警已升级，请上级领导关注处理！`;
+
+    if (systemUsers.length > 0) {
+      await this.sendNotification({
+        userIds: systemUsers.map((u) => u.id),
+        channels: [NotificationChannel.APP, NotificationChannel.SMS],
+        title,
+        content,
+        alarmId,
+      });
+      this.logger.log(`已向 ${systemUsers.length} 名系统用户发送告警升级通知`);
+    }
+
+    if (emergencyContacts.length > 0) {
+      const validContacts = emergencyContacts.filter((c) => c.phone);
+      this.logger.log(
+        `将向 ${validContacts.length} 名应急联系人发送短信: ${validContacts.map((c) => `${c.name}-${c.phone}`).join(', ')}`,
+      );
+
+      for (const contact of validContacts) {
+        await this.sendEmergencySms({
+          phoneNumbers: [contact.phone!],
+          title,
+          content,
+          alarmId,
+        });
+      }
+      this.logger.log(`已向 ${validContacts.length} 名应急联系人发送短信`);
+    }
+
+    if (dutyOfficers.length === 0) {
       const admins = await this.prisma.user.findMany({
         where: {
           role: UserRole.ADMIN,
@@ -636,18 +674,51 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
         },
         select: { id: true },
       });
-      userIds.push(...admins.map((u) => u.id));
+      if (admins.length > 0) {
+        await this.sendNotification({
+          userIds: admins.map((u) => u.id),
+          channels: [NotificationChannel.APP, NotificationChannel.SMS],
+          title,
+          content,
+          alarmId,
+        });
+        this.logger.log(`无值班人员，已向 ${admins.length} 名管理员发送告警升级通知`);
+      }
     }
 
-    await this.sendNotification({
-      userIds,
-      channels: [NotificationChannel.APP, NotificationChannel.SMS],
-      title: `【告警升级】${alarm.alarmTitle}`,
-      content: `告警编号: ${alarm.alarmNo}\n告警级别: ${alarm.alarmLevel}\n告警内容: ${alarm.alarmContent}\n告警已升级，请上级领导关注处理！`,
-      alarmId,
-    });
+    this.logger.log(
+      `告警升级通知处理完成: alarmId=${alarmId}, 系统用户: ${systemUsers.length}, 应急联系人: ${emergencyContacts.length}`,
+    );
+  }
 
-    this.logger.log(`告警升级通知已发送: alarmId=${alarmId}, 接收用户数=${userIds.length}`);
+  private async sendEmergencySms(params: EmergencySmsParams): Promise<void> {
+    const { phoneNumbers, title, content, alarmId, workorderId } = params;
+
+    for (const phone of phoneNumbers) {
+      const notification = await this.prisma.notification.create({
+        data: {
+          userId: null,
+          channel: NotificationChannel.SMS,
+          title,
+          content,
+          alarmId,
+          workorderId,
+          status: NotificationStatus.PENDING,
+        },
+      });
+
+      const queueMessage: NotificationQueueMessage = {
+        notificationId: notification.id,
+        phoneNumber: phone,
+        channel: NotificationChannel.SMS,
+        title,
+        content,
+        retryCount: 0,
+      };
+
+      await this.redisService.lpush(NOTIFICATION_QUEUE_KEY, JSON.stringify(queueMessage));
+      this.logger.log(`应急短信已加入队列: phone=${phone}, notificationId=${notification.id}`);
+    }
   }
 
   async getUnreadCount(userId: string): Promise<{ count: number }> {

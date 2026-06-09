@@ -49,6 +49,31 @@ export interface MatchedSubscriber {
   channels: NotificationChannel[];
 }
 
+export interface DutyOfficer {
+  id: string;
+  name: string;
+  phone?: string;
+  isEmergencyContact: boolean;
+}
+
+export interface EmergencySmsParams {
+  phoneNumbers: string[];
+  title: string;
+  content: string;
+  alarmId?: string;
+  workorderId?: string;
+}
+
+export interface NotificationQueueMessage {
+  notificationId: string;
+  userId?: string;
+  phoneNumber?: string;
+  channel: NotificationChannel;
+  title: string;
+  content: string;
+  retryCount: number;
+}
+
 export interface CredentialVerificationResult {
   valid: boolean;
   appId?: string;

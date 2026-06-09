@@ -10,6 +10,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   ValidateNested,
@@ -191,14 +192,18 @@ export class QueryEventDto extends PaginationDto {
 }
 
 export class PointQueryDto {
-  @ApiProperty({ description: '经度', example: 116.397 })
+  @ApiProperty({ description: '经度', example: 116.397, minimum: -180, maximum: 180 })
   @IsNumber()
   @IsNotEmpty()
+  @Min(-180)
+  @Max(180)
   longitude: number;
 
-  @ApiProperty({ description: '纬度', example: 39.908 })
+  @ApiProperty({ description: '纬度', example: 39.908, minimum: -90, maximum: 90 })
   @IsNumber()
   @IsNotEmpty()
+  @Min(-90)
+  @Max(90)
   latitude: number;
 }
 

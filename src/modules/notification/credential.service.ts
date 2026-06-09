@@ -157,7 +157,10 @@ export class CredentialService {
       return { valid: false, message: '凭证已过期' };
     }
 
-    if (credential.allowedIps.length > 0 && ip) {
+    if (credential.allowedIps.length > 0) {
+      if (!ip) {
+        return { valid: false, message: '该凭证配置了IP白名单，请求必须携带IP地址' };
+      }
       const ipAllowed = credential.allowedIps.some((allowedIp) => {
         if (allowedIp.includes('/')) {
           return this.isIpInSubnet(ip, allowedIp);
@@ -209,7 +212,10 @@ export class CredentialService {
       return { valid: false, message: '凭证已过期' };
     }
 
-    if (credential.allowedIps.length > 0 && ip) {
+    if (credential.allowedIps.length > 0) {
+      if (!ip) {
+        return { valid: false, message: '该凭证配置了IP白名单，请求必须携带IP地址' };
+      }
       const ipAllowed = credential.allowedIps.some((allowedIp) => {
         if (allowedIp.includes('/')) {
           return this.isIpInSubnet(ip, allowedIp);

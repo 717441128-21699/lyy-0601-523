@@ -1,5 +1,21 @@
 export type ReportDimension = 'day' | 'week' | 'month' | 'year';
 
+export enum PointCheckResult {
+  NOT_FOUND = 'NOT_FOUND',
+  NO_AFFECTED_AREA = 'NO_AFFECTED_AREA',
+  INSIDE = 'INSIDE',
+  OUTSIDE = 'OUTSIDE',
+}
+
+export interface PointCheckResponse {
+  code: PointCheckResult;
+  message: string;
+  isInside: boolean | null;
+  distance?: number;
+  eventId?: string;
+  eventTitle?: string;
+}
+
 export type ExportType = 'alarm' | 'workorder' | 'device' | 'event';
 
 export interface Point {

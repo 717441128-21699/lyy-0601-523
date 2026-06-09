@@ -175,11 +175,20 @@ export class RealtimeDataDto {
   @ApiProperty({ description: '设备状态', enum: DeviceStatus })
   status: DeviceStatus;
 
-  @ApiProperty({ description: '最新上报时间' })
-  reportTime: Date;
+  @ApiProperty({
+    description: '最新上报时间，"暂未上报" 表示无数据',
+    oneOf: [
+      { type: 'string', format: 'date-time' },
+      { type: 'string', example: '暂未上报' },
+    ],
+  })
+  reportTime: Date | string;
 
-  @ApiProperty({ description: '指标数据', type: 'object' })
+  @ApiProperty({ description: '指标数据，无数据时为空对象', type: 'object' })
   metrics: Record<string, { value: number; unit: string; isAbnormal: boolean }>;
+
+  @ApiProperty({ description: '是否有上报数据' })
+  hasData: boolean;
 }
 
 export class DeviceStatusStatsDto {

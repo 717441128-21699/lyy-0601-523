@@ -217,6 +217,8 @@ export class WorkorderService {
             alarmLevel: true,
             alarmContent: true,
             status: true,
+            firstOccurTime: true,
+            occurCount: true,
           },
         },
         logs: {
@@ -238,7 +240,73 @@ export class WorkorderService {
       throw new NotFoundException('工单不存在');
     }
 
-    return workorder;
+    const notifications = await this.prisma.notification.findMany({
+      where: { workorderId: id },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        channel: true,
+        title: true,
+        content: true,
+        status: true,
+        sentAt: true,
+        readAt: true,
+        retryCount: true,
+        errorMessage: true,
+        createdAt: true,
+        user: {
+          select: {
+            id: true,
+            username: true,
+            realName: true,
+            phone: true,
+          },
+        },
+      },
+    });
+
+    const escalationLogs = workorder.logs.filter(
+      (log: any) => log.action === 'ESCALATE' || log.action === 'TIMEOUT_ESCALATE',
+    );
+
+    const escalationChain = {
+      hasEscalated: workorder.escalated,
+      escalateLevel: workorder.escalateLevel,
+      escalatedAt: workorder.escalatedAt,
+      logs: escalationLogs.map((log: any) => ({
+        id: log.id,
+        reason: log.remark,
+        operator: log.operator,
+        beforeStatus: log.beforeStatus,
+        afterStatus: log.afterStatus,
+        createdAt: log.createdAt,
+      })),
+      notifications: notifications.map((n: any) => ({
+        id: n.id,
+        channel: n.channel,
+        targetUser: n.user
+          ? {
+              id: n.user.id,
+              username: n.user.username,
+              realName: n.user.realName,
+              phone: n.user.phone,
+            }
+          : null,
+        title: n.title,
+        content: n.content,
+        status: n.status,
+        sentAt: n.sentAt,
+        readAt: n.readAt,
+        retryCount: n.retryCount,
+        errorMessage: n.errorMessage,
+        createdAt: n.createdAt,
+      })),
+    };
+
+    return {
+      ...workorder,
+      escalationChain,
+    };
   }
 
   async getWorkorderById(id: string): Promise<any> {
@@ -488,12 +556,16 @@ export class WorkorderService {
     return updatedWorkorder;
   }
 
-  async escalateWorkorder(id: string, operatorId: string): Promise<Workorder> {
+  async escalateWorkorder(id: string, operatorId: string, reason?: string): Promise<Workorder> {
     const workorder = await this.prisma.workorder.findUnique({ where: { id } });
 
     if (!workorder) {
       throw new NotFoundException('工单不存在');
     }
+
+    const newEscalateLevel = workorder.escalateLevel + 1;
+    const escalationReason = reason || '工单升级，原因：处理超时或需要上级协调';
+    const logRemark = `第${newEscalateLevel}级升级。${escalationReason}`;
 
     const updatedWorkorder = await this.prisma.workorder.update({
       where: { id },
@@ -501,9 +573,7 @@ export class WorkorderService {
         status: WorkorderStatus.ESCALATED,
         escalated: true,
         escalatedAt: new Date(),
-        escalateLevel: {
-          increment: 1,
-        },
+        escalateLevel: newEscalateLevel,
       },
     });
 
@@ -511,7 +581,7 @@ export class WorkorderService {
       id,
       operatorId,
       'ESCALATE',
-      '工单升级',
+      logRemark,
       workorder.status,
       WorkorderStatus.ESCALATED,
     );
@@ -532,20 +602,24 @@ export class WorkorderService {
           },
           isActive: true,
         },
-        select: { id: true, realName: true },
+        select: { id: true, realName: true, phone: true },
       });
 
+      const notificationContent = `工单编号: ${workorder.workorderNo}\n标题: ${workorder.title}\n当前状态: ${workorder.status}\n升级级别: 第${newEscalateLevel}级\n升级原因: ${escalationReason}\n请上级领导关注处理！`;
+
       for (const admin of admins) {
-        await this.notificationService.sendWorkorderAssignNotification({
+        await this.notificationService.sendNotification({
+          userIds: [admin.id],
+          channels: ['APP', 'SMS'] as any,
+          title: `【工单升级-第${newEscalateLevel}级】${workorder.title}`,
+          content: notificationContent,
           workorderId: id,
-          workorderNo: workorder.workorderNo,
-          title: `【升级】${workorder.title}`,
-          description: workorder.description,
-          priority: workorder.priority,
-          assignedToId: admin.id,
-          assignedToName: admin.realName,
         });
       }
+
+      this.logger.log(
+        `工单升级通知已发送: workorderId=${id}, level=${newEscalateLevel}, 接收人: ${admins.map((a) => a.realName).join(', ')}`,
+      );
     } catch (error) {
       this.logger.error(`发送工单升级通知失败: ${error.message}`);
     }
@@ -575,7 +649,13 @@ export class WorkorderService {
 
     for (const workorder of timeoutWorkorders) {
       try {
-        await this.escalateWorkorder(workorder.id, 'system');
+        const expectedTime = workorder.expectedFinishTime;
+        const timeoutHours = expectedTime
+          ? Math.round((now.getTime() - expectedTime.getTime()) / (1000 * 60 * 60))
+          : 0;
+        const timeoutReason = `工单已超时 ${timeoutHours} 小时未处理，预期完成时间: ${expectedTime?.toLocaleString() || '未设置'}`;
+
+        await this.escalateWorkorder(workorder.id, 'system', timeoutReason);
 
         try {
           await this.notificationService.sendWorkorderTimeoutNotification(workorder.id);

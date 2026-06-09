@@ -7,7 +7,12 @@ import {
   QueryEventDto,
   PointQueryDto,
 } from './dto/event.dto';
-import { WaterSupplyEventWithArea, Point } from './types/report.types';
+import {
+  WaterSupplyEventWithArea,
+  Point,
+  PointCheckResponse,
+  PointCheckResult,
+} from './types/report.types';
 import { createPaginatedResult, PaginatedResult } from '@common/dto/pagination.dto';
 import { createPolygonWKT } from '@common/utils/geo.utils';
 import { generateEventNo } from '@common/utils/generator.utils';
@@ -262,27 +267,86 @@ export class WaterSupplyEventService {
   async isPointInAffectedArea(
     eventId: string,
     pointQuery: PointQueryDto,
-  ): Promise<{ isInside: boolean; distance?: number }> {
+  ): Promise<PointCheckResponse> {
     const { longitude, latitude } = pointQuery;
 
-    const pointWKT = `SRID=4326;POINT(${longitude} ${latitude})`;
+    if (longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
+      throw new BusinessException('坐标格式不正确，经度范围: -180~180，纬度范围: -90~90');
+    }
 
-    const result = await this.prisma.$queryRaw<any[]>`
-      SELECT 
-        ST_Contains("affectedArea", ST_GeomFromText(${pointWKT})) as "isInside",
-        ST_Distance("affectedArea"::geography, ST_GeomFromText(${pointWKT})::geography) as distance
+    const eventResult = await this.prisma.$queryRaw<any[]>`
+      SELECT id, title, "affectedArea" IS NOT NULL as "hasArea"
       FROM "WaterSupplyEvent"
       WHERE id = ${eventId}
     `;
 
-    if (!result || result.length === 0) {
-      throw new NotFoundException('停水事件不存在');
+    if (!eventResult || eventResult.length === 0) {
+      return {
+        code: PointCheckResult.NOT_FOUND,
+        message: '停水事件不存在',
+        isInside: null,
+        eventId,
+      };
     }
 
-    return {
-      isInside: result[0].isInside,
-      distance: result[0].distance ? Math.round(result[0].distance * 100) / 100 : undefined,
-    };
+    const event = eventResult[0];
+    if (!event.hasArea) {
+      return {
+        code: PointCheckResult.NO_AFFECTED_AREA,
+        message: '停水事件未设置影响范围',
+        isInside: null,
+        eventId,
+        eventTitle: event.title,
+      };
+    }
+
+    const pointWKT = `SRID=4326;POINT(${longitude} ${latitude})`;
+
+    let result: any[];
+    try {
+      result = await this.prisma.$queryRaw<any[]>`
+        SELECT 
+          ST_Contains("affectedArea", ST_GeomFromText(${pointWKT})) as "isInside",
+          ST_Distance("affectedArea"::geography, ST_GeomFromText(${pointWKT})::geography) as distance
+        FROM "WaterSupplyEvent"
+        WHERE id = ${eventId}
+      `;
+    } catch (error) {
+      this.logger.error(`空间查询失败: ${error.message}`);
+      throw new BusinessException('坐标格式不正确，无法进行空间查询');
+    }
+
+    if (!result || result.length === 0) {
+      return {
+        code: PointCheckResult.NOT_FOUND,
+        message: '停水事件不存在',
+        isInside: null,
+        eventId,
+      };
+    }
+
+    const isInside = result[0].isInside;
+    const distance = result[0].distance ? Math.round(result[0].distance * 100) / 100 : undefined;
+
+    if (isInside) {
+      return {
+        code: PointCheckResult.INSIDE,
+        message: '坐标点在停水影响范围内',
+        isInside: true,
+        distance,
+        eventId,
+        eventTitle: event.title,
+      };
+    } else {
+      return {
+        code: PointCheckResult.OUTSIDE,
+        message: '坐标点不在停水影响范围内',
+        isInside: false,
+        distance,
+        eventId,
+        eventTitle: event.title,
+      };
+    }
   }
 
   async getAffectedDevices(eventId: string): Promise<any[]> {
