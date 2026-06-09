@@ -1,0 +1,453 @@
+// Prisma schema for Smart Water Alarm Service
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 启用 PostGIS 扩展 (Prisma 5.7+ 支持)
+// extension postgis {
+//   name   = "postgis"
+//   schema = "public"
+// }
+
+// ==================== 枚举定义 ====================
+
+enum UserRole {
+  ADMIN
+  DISPATCHER
+  INSPECTOR
+  VIEWER
+}
+
+enum DeviceType {
+  WATER_PRESSURE
+  WATER_LEVEL
+  FLOW_METER
+  VALVE
+  WATER_QUALITY
+}
+
+enum DeviceStatus {
+  ONLINE
+  OFFLINE
+  FAULT
+  MAINTENANCE
+}
+
+enum AlarmLevel {
+  CRITICAL
+  MAJOR
+  MINOR
+  WARNING
+}
+
+enum AlarmStatus {
+  PENDING
+  PROCESSING
+  ACKNOWLEDGED
+  CLOSED
+  ESCALATED
+}
+
+enum WorkorderStatus {
+  PENDING
+  ASSIGNED
+  PROCESSING
+  COMPLETED
+  CLOSED
+  ESCALATED
+  EXPIRED
+}
+
+enum DutyShift {
+  MORNING
+  AFTERNOON
+  NIGHT
+}
+
+enum NotificationChannel {
+  SMS
+  APP
+  EMAIL
+  WECHAT
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  READ
+}
+
+enum CredentialStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum WaterSupplyStatus {
+  NORMAL
+  WARNING
+  INTERRUPTED
+  RESTORED
+}
+
+// ==================== 用户与认证 ====================
+
+model User {
+  id              String     @id @default(uuid())
+  username        String     @unique
+  passwordHash    String
+  realName        String
+  phone           String?
+  email           String?
+  role            UserRole   @default(VIEWER)
+  department      String?
+  avatar          String?
+  isActive        Boolean    @default(true)
+  lastLoginAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  // 关系
+  assignedWorkorders  Workorder[]  @relation("AssignedWorkorders")
+  createdWorkorders   Workorder[]  @relation("CreatedWorkorders")
+  processedLogs       WorkorderLog[]
+  dutyRosters         DutyRoster[]
+  alarmAudits         AlarmAudit[]
+  notifications       Notification[]
+  subscriptions       Subscription[]
+  createdCredentials  ApiCredential[]  @relation("CreatedCredentials")
+  waterSupplyEvents   WaterSupplyEvent[]
+
+  @@index([username])
+  @@index([role])
+}
+
+// ==================== 设备接入模块 ====================
+
+model Device {
+  id            String        @id @default(uuid())
+  deviceCode    String        @unique
+  deviceName    String
+  deviceType    DeviceType
+  status        DeviceStatus  @default(ONLINE)
+  location      Unsupported("geometry(Point, 4326)")?
+  address       String?
+  longitude     Float?
+  latitude      Float?
+  installationDate DateTime?
+  manufacturer  String?
+  model         String?
+  description   String?
+  lastReportAt  DateTime?
+  isActive      Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // 关系
+  thresholds    DeviceThreshold[]
+  dataReports   DeviceDataReport[]
+  alarms        Alarm[]
+  workorders    Workorder[]
+
+  @@index([deviceType])
+  @@index([status])
+  @@index([deviceCode])
+}
+
+model DeviceThreshold {
+  id            String   @id @default(uuid())
+  deviceId      String
+  metricName    String
+  warningMin    Float?
+  warningMax    Float?
+  criticalMin   Float?
+  criticalMax   Float?
+  unit          String
+  enabled       Boolean  @default(true)
+  description   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, metricName])
+  @@index([deviceId])
+}
+
+model DeviceDataReport {
+  id            String   @id @default(uuid())
+  deviceId      String
+  reportTime    DateTime @default(now())
+  metricName    String
+  metricValue   Float
+  unit          String
+  isAbnormal    Boolean  @default(false)
+  alarmLevel    AlarmLevel?
+  rawData       Json?
+  createdAt     DateTime @default(now())
+
+  device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, reportTime])
+  @@index([reportTime])
+  @@index([isAbnormal])
+}
+
+// ==================== 告警中心模块 ====================
+
+model Alarm {
+  id              String        @id @default(uuid())
+  alarmNo         String        @unique
+  deviceId        String
+  alarmLevel      AlarmLevel
+  alarmType       String
+  alarmTitle      String
+  alarmContent    String
+  metricName      String?
+  metricValue     Float?
+  thresholdValue  Float?
+  status          AlarmStatus   @default(PENDING)
+  firstOccurTime  DateTime      @default(now())
+  lastOccurTime   DateTime      @default(now())
+  occurCount      Int           @default(1)
+  mergedAlarmIds  String[]
+  deduplicationKey String
+  ackAt           DateTime?
+  ackBy           String?
+  closeAt         DateTime?
+  closeBy         String?
+  closeReason     String?
+  requiresAudit   Boolean       @default(false)
+  auditPassed     Boolean?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  device          Device        @relation(fields: [deviceId], references: [id])
+  audits          AlarmAudit[]
+  workorders      Workorder[]
+  notifications   Notification[]
+
+  @@index([deviceId])
+  @@index([status])
+  @@index([alarmLevel])
+  @@index([firstOccurTime])
+  @@index([deduplicationKey])
+}
+
+model AlarmAudit {
+  id          String     @id @default(uuid())
+  alarmId     String
+  auditorId   String
+  auditResult Boolean
+  auditOpinion String?
+  auditTime   DateTime   @default(now())
+  createdAt   DateTime   @default(now())
+
+  alarm       Alarm      @relation(fields: [alarmId], references: [id], onDelete: Cascade)
+  auditor     User       @relation(fields: [auditorId], references: [id])
+
+  @@index([alarmId])
+  @@index([auditorId])
+}
+
+// ==================== 处置工单模块 ====================
+
+model Workorder {
+  id                String           @id @default(uuid())
+  workorderNo       String           @unique
+  alarmId           String?
+  deviceId          String?
+  title             String
+  description       String
+  status            WorkorderStatus  @default(PENDING)
+  priority          AlarmLevel
+  type              String
+  assignedToId      String?
+  assignedAt        DateTime?
+  expectedFinishTime DateTime?
+  actualFinishTime  DateTime?
+  escalated         Boolean          @default(false)
+  escalatedAt       DateTime?
+  escalateLevel     Int              @default(0)
+  createdById       String
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  alarm             Alarm?           @relation(fields: [alarmId], references: [id])
+  device            Device?          @relation(fields: [deviceId], references: [id])
+  assignedTo        User?            @relation("AssignedWorkorders", fields: [assignedToId], references: [id])
+  createdBy         User             @relation("CreatedWorkorders", fields: [createdById], references: [id])
+  logs              WorkorderLog[]
+  notifications     Notification[]
+
+  @@index([status])
+  @@index([assignedToId])
+  @@index([createdAt])
+  @@index([alarmId])
+}
+
+model WorkorderLog {
+  id            String   @id @default(uuid())
+  workorderId   String
+  operatorId    String
+  action        String
+  remark        String?
+  beforeStatus  WorkorderStatus?
+  afterStatus   WorkorderStatus?
+  attachmentUrls String[]
+  createdAt     DateTime @default(now())
+
+  workorder     Workorder @relation(fields: [workorderId], references: [id], onDelete: Cascade)
+  operator      User      @relation(fields: [operatorId], references: [id])
+
+  @@index([workorderId])
+  @@index([operatorId])
+  @@index([createdAt])
+}
+
+// ==================== 值班排班模块 ====================
+
+model DutyRoster {
+  id            String     @id @default(uuid())
+  dutyDate      DateTime
+  shift         DutyShift
+  userId        String
+  isBackup      Boolean    @default(false)
+  remark        String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  user          User       @relation(fields: [userId], references: [id])
+
+  @@unique([dutyDate, shift, userId])
+  @@index([dutyDate])
+  @@index([userId])
+}
+
+model DutyContact {
+  id            String     @id @default(uuid())
+  name          String
+  phone         String
+  department    String
+  position      String
+  isOnCall      Boolean    @default(false)
+  priority      Int        @default(0)
+  description   String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([isOnCall])
+  @@index([department])
+}
+
+// ==================== 统计报表模块 ====================
+
+model WaterSupplyEvent {
+  id              String                            @id @default(uuid())
+  eventNo         String                            @unique
+  eventType       String
+  title           String
+  description     String
+  status          WaterSupplyStatus                 @default(INTERRUPTED)
+  affectedArea    Unsupported("geometry(Polygon, 4326)")?
+  affectedAddress String?
+  affectedPopulation Int?
+  startTime       DateTime
+  estimatedEndTime DateTime?
+  actualEndTime   DateTime?
+  cause           String?
+  measures        String?
+  createdById     String
+  createdAt       DateTime                          @default(now())
+  updatedAt       DateTime                          @updatedAt
+
+  createdBy       User                              @relation(fields: [createdById], references: [id])
+
+  @@index([status])
+  @@index([startTime])
+}
+
+// ==================== 通知订阅模块 ====================
+
+model Subscription {
+  id              String                 @id @default(uuid())
+  userId          String
+  alarmLevel      AlarmLevel[]
+  alarmTypes      String[]
+  deviceIds       String[]
+  channels        NotificationChannel[]
+  enabled         Boolean                @default(true)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  user            User                   @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model Notification {
+  id              String                 @id @default(uuid())
+  userId          String?
+  workorderId     String?
+  alarmId         String?
+  channel         NotificationChannel
+  title           String
+  content         String
+  status          NotificationStatus     @default(PENDING)
+  sentAt          DateTime?
+  readAt          DateTime?
+  retryCount      Int                    @default(0)
+  errorMessage    String?
+  createdAt       DateTime               @default(now())
+
+  user            User?                  @relation(fields: [userId], references: [id])
+  workorder       Workorder?             @relation(fields: [workorderId], references: [id])
+  alarm           Alarm?                 @relation(fields: [alarmId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([channel])
+  @@index([createdAt])
+}
+
+model ApiCredential {
+  id              String            @id @default(uuid())
+  appId           String            @unique
+  appSecret       String
+  appName         String
+  description     String?
+  allowedIps      String[]
+  permissions     String[]
+  status          CredentialStatus  @default(ACTIVE)
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  usageCount      Int               @default(0)
+  createdById     String
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  createdBy       User              @relation("CreatedCredentials", fields: [createdById], references: [id])
+
+  @@index([appId])
+  @@index([status])
+}
+
+// ==================== 系统配置 ====================
+
+model SystemConfig {
+  id        String   @id @default(uuid())
+  configKey String   @unique
+  configValue String
+  description String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([configKey])
+}
